@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Purchase Register Cleaner — VisionQuantech</title>
+<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:900px;margin:0 auto;padding:24px 16px;color:#111;line-height:1.5}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:20px;margin-top:28px}
+p.sub{color:#555;margin:0 0 20px}
+label{display:block;font-weight:600;margin:14px 0 4px}
+input[type=text],input[type=number],input[type=date],textarea,select{width:100%;padding:9px 10px;border:1px solid #bbb;border-radius:6px;font:inherit;box-sizing:border-box}
+textarea{min-height:120px;font-family:ui-monospace,Menlo,monospace;font-size:13px}small{color:#666;font-weight:400}
+button{padding:10px 18px;border:0;border-radius:6px;background:#111;color:#fff;font:inherit;cursor:pointer;margin:12px 8px 0 0}
+button.secondary{background:#eee;color:#111}
+#status{color:#555;margin-top:10px}
+.card{border:1px solid #ddd;border-radius:8px;padding:14px 16px;margin:14px 0}
+.err{color:#b00020;white-space:pre-wrap}.note{color:#555;font-size:14px}
+.saved{border-top:1px solid #ddd;margin-top:24px;padding-top:8px}
+.saved li{margin:6px 0}
+table{border-collapse:collapse;width:100%;margin:10px 0;font-size:14px}
+th,td{border:1px solid #ddd;padding:5px 8px;text-align:left;vertical-align:top}
+th{background:#f5f5f5}pre{background:#f5f5f5;padding:10px;border-radius:6px;overflow:auto;font-size:13px}
+</style>
+</head>
+<body>
+<h1>Purchase Register Cleaner</h1>
+<p class="sub">Paste a purchase-register CSV. Normalises (trim, case), finds duplicate rows, flags missing GSTIN/amount fields and inconsistent date formats, and outputs a cleaned CSV + issues report.</p>
+<form id="f" onsubmit="calc();return false;">
+<label>Purchase register (CSV with header: date, invoice_no, party, gstin, taxable_value, gst_amount, total) *<textarea data-f="csv_text">date,invoice_no,party,gstin,taxable_value,gst_amount,total\n2026-11-01,INV-1,Acme Traders,27AABCU9603R1ZM,10000,1800,11800\n2026-11-01,INV-1,Acme Traders,27AABCU9603R1ZM,10000,1800,11800\n</textarea></label>
+<button type="submit">Calculate</button>
+<button type="button" class="secondary" id="savebtn" style="display:none" onclick="save()">Save result</button>
+</form>
+<p id="status"></p>
+<div id="out"></div>
+<div class="saved"><h2>Saved results</h2><ul id="saved"></ul></div>
+<script>
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function fmt(v){
+  if(v===null||v===undefined) return '-';
+  if(typeof v==='number') return v.toLocaleString('en-IN',{maximumFractionDigits:2});
+  return esc(v);
+}
+function renderVal(v){
+  if(Array.isArray(v)){
+    if(!v.length) return '<p><i>none</i></p>';
+    if(typeof v[0]==='object' && v[0]!==null){
+      var cols=Object.keys(v[0]);
+      var rows=v.slice(0,50);
+      var h='<table><tr>'+cols.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr>';
+      rows.forEach(r=>{h+='<tr>'+cols.map(c=>'<td>'+fmt(r[c])+'</td>').join('')+'</tr>';});
+      h+='</table>';
+      if(v.length>50) h+='<p class="note">Showing 50 of '+v.length+' rows — full list in the export.</p>';
+      return h;
+    }
+    return '<p>'+v.map(esc).join(', ')+'</p>';
+  }
+  if(typeof v==='object' && v!==null){
+    return '<ul>'+Object.keys(v).map(k=>'<li><b>'+esc(k)+':</b> '+fmt(v[k])+'</li>').join('')+'</ul>';
+  }
+  return '<p><b>'+fmt(v)+'</b></p>';
+}
+function render(r){
+  var skip={title:1,inputs:1,breakdown:1,footnotes:1,cleaned_csv:1,flagged_csv:1};
+  var h='<div class="card"><h2>'+esc(r.title)+'</h2>';
+  Object.keys(r).forEach(k=>{
+    if(skip[k]) return;
+    h+='<p><b>'+esc(k.replace(/_/g,' '))+':</b></p>'+renderVal(r[k]);
+  });
+  if(r.breakdown) h+='<ul>'+r.breakdown.map(b=>'<li>'+esc(b)+'</li>').join('')+'</ul>';
+  if(r.cleaned_csv) h+='<h3>Cleaned CSV</h3><pre>'+esc(r.cleaned_csv)+'</pre>';
+  if(r.flagged_csv) h+='<h3>Flagged rows (CSV)</h3><pre>'+esc(r.flagged_csv)+'</pre>';
+  if(r.footnotes) h+='<p class="note">'+r.footnotes.map(esc).join('<br>')+'</p>';
+  return h+'</div>';
+}
+async function calc(){
+  const body={};
+  let bad=null;
+  document.querySelectorAll('[data-f]').forEach(el=>{
+    if(bad) return;
+    if(el.dataset.json){
+      try{body[el.dataset.f]=JSON.parse(el.value);}
+      catch(e){bad='Invalid JSON in '+el.dataset.f+': '+e.message;}
+    }
+    else if(el.type==='number'){body[el.dataset.f]=el.value===''?'':Number(el.value);}
+    else{body[el.dataset.f]=el.value;}
+  });
+  const out=document.getElementById('out');
+  if(bad){out.innerHTML='<p class="err">'+esc(bad)+'</p>';return;}
+  const r=await fetch('/api/calc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const j=await r.json();
+  if(!r.ok){out.innerHTML='<p class="err">'+esc(j.error||'error')+'</p>';return;}
+  window._last=j.result;
+  out.innerHTML=render(j.result);
+  document.getElementById('savebtn').style.display='';
+}
+async function save(){
+  const r=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result:window._last})});
+  const j=await r.json();
+  document.getElementById('status').textContent=r.ok?('Saved — id '+j.id):('Save failed: '+(j.error||'error'));
+  list();
+}
+async function list(){
+  const r=await fetch('/api/items');const j=await r.json();
+  document.getElementById('saved').innerHTML=j.items.map(e=>'<li>'+esc(e.title)+' <button onclick="delid(\''+e.id+'\')">Delete</button> <a href="/api/export/'+e.id+'?fmt=md">md</a> <a href="/api/export/'+e.id+'?fmt=txt">txt</a> <a href="/api/export/'+e.id+'?fmt=json">json</a></li>').join('')||'<li>No saved results yet.</li>';
+}
+async function delid(id){
+  await fetch('/api/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+  list();
+}
+list();
+</script>
+</body>
+</html>
