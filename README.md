@@ -1,5 +1,7 @@
 # Purchase Register Cleaner
 
+Built by [VisionQuantech](https://visionquantech.com) — AI agents, apps & tools for small businesses.
+
 Paste a purchase-register CSV. Normalises (trim, case), finds duplicate rows, flags missing GSTIN/amount fields and inconsistent date formats, and outputs a cleaned CSV + issues report.
 
 ## Run
